@@ -1,0 +1,63 @@
+# Literature Review Configuration
+
+# Research context - describe your research area and interests
+research_context:
+  topic: "Underwater Soundscape Dynamics in Urbanized Marine Environments"
+  keywords:
+    - "underwater soundscape"
+    - "passive acoustic monitoring"
+    - "bioacoustic event detection"
+    - "sound classification deep learning"
+    - "ocean noise pollution"
+    - "soundscape ecology"
+    - "contrastive learning audio"
+    - "multimodal sensor fusion"
+    - "spectral analysis time series"
+    - "anomaly detection acoustic"
+    - "marine biodiversity monitoring"
+    - "environmental acoustics"
+  description: |
+    PhD research investigating how urbanization of marine environments 
+    (particularly offshore wind farm construction) alters underwater soundscapes 
+    and the biodiversity they represent. Focus on developing a soundscape analysis 
+    toolkit using passive acoustic monitoring (PAM), integrating multimodal sensor 
+    data (acoustic, echosounder, cetacean echolocation, environmental), and applying 
+    deep learning for event detection, classification, and unknown sound identification. 
+    Key areas: biophony, geophony, and anthropophony analysis; contextualized acoustic 
+    event detection; contrastive learning for unknown sounds; long-term spectral pattern 
+    prediction.
+
+# Search settings
+search:
+  max_results_per_keyword: 8
+  year_start: 2019  # Include recent foundational work and latest developments
+  sort_by: "relevance"  # Options: relevance, date
+
+# Review schedule
+schedule:
+  frequency_days: 14  # Run every 14 days (biweekly)
+  
+# Output settings
+output:
+  report_directory: "reports"
+  include_abstracts: true
+  include_citations: true
+  max_papers_in_report: 30
+
+# Claude AI settings
+claude:
+  model: "claude-sonnet-4-20260214"
+  Looking at your config, `max_tokens: 4000` should be sufficient for summarizing a paper. Here's why:
+
+  - A typical paper abstract is 150-300 tokens
+  - A concise summary with key findings, methodology, and conclusions typically needs 800-1500 tokens
+  - 4000 tokens gives you plenty of room for detailed summaries plus metadata
+
+  However, if you're summarizing **multiple papers** in a single request or need **very detailed analysis**, you might consider increasing it to `6000-8000`. For single paper summaries, 4000 is adequate.
+  temperature: 0.7
+  
+# Analysis settings
+analysis:
+  relevance_threshold: 0.7  # Minimum relevance score (0-1) for including papers
+  summarize_findings: true
+  identify_trends: true
