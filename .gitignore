@@ -9,5 +9,13 @@ wheels/
 # Virtual environments
 .venv
 */.env
+.env
 
 papers.json
+
+# Runtime/generated artifacts
+data/
+reports/
+
+# Local backup/temp files
+*.backup

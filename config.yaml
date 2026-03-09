@@ -5,17 +5,7 @@ research_context:
   topic: "Underwater Soundscape Dynamics in Urbanized Marine Environments"
   keywords:
     - "underwater soundscape"
-    - "passive acoustic monitoring"
-    - "bioacoustic event detection"
-    - "sound classification deep learning"
-    - "ocean noise pollution"
-    - "soundscape ecology"
-    - "contrastive learning audio"
-    - "multimodal sensor fusion"
-    - "spectral analysis time series"
-    - "anomaly detection acoustic"
-    - "marine biodiversity monitoring"
-    - "environmental acoustics"
+
   description: |
     PhD research investigating how urbanization of marine environments 
     (particularly offshore wind farm construction) alters underwater soundscapes 
@@ -46,14 +36,8 @@ output:
 
 # Claude AI settings
 claude:
-  model: "claude-sonnet-4-20260214"
-  Looking at your config, `max_tokens: 4000` should be sufficient for summarizing a paper. Here's why:
-
-  - A typical paper abstract is 150-300 tokens
-  - A concise summary with key findings, methodology, and conclusions typically needs 800-1500 tokens
-  - 4000 tokens gives you plenty of room for detailed summaries plus metadata
-
-  However, if you're summarizing **multiple papers** in a single request or need **very detailed analysis**, you might consider increasing it to `6000-8000`. For single paper summaries, 4000 is adequate.
+  model: "claude-sonnet-4-6"
+  max_tokens: 4000
   temperature: 0.7
   
 # Analysis settings

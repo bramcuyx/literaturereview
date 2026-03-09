@@ -96,3 +96,38 @@ class PaperDatabase:
                 recent.append(paper)
         
         return recent
+
+    def get_papers_since(self, from_date: str) -> List[Dict]:
+        """Get papers with added_date >= from_date.
+
+        Args:
+            from_date: ISO date/time string, e.g. "2026-03-01" or "2026-03-01T12:00:00"
+        """
+        data = self._load_data()
+        try:
+            cutoff = datetime.fromisoformat(from_date)
+        except ValueError as e:
+            raise ValueError(
+                "Invalid date format. Use YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS"
+            ) from e
+
+        papers = []
+        for paper in data["papers"]:
+            added_raw = paper.get("added_date")
+            if not added_raw:
+                continue
+            try:
+                added_date = datetime.fromisoformat(added_raw)
+            except ValueError:
+                continue
+            if added_date >= cutoff:
+                papers.append(paper)
+
+        papers.sort(key=lambda p: p.get("added_date", ""))
+        return papers
+
+    def replace_all_papers(self, papers: List[Dict]):
+        """Replace the full papers collection while preserving last_review."""
+        data = self._load_data()
+        data["papers"] = papers
+        self._save_data(data)

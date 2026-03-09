@@ -11,15 +11,32 @@ from datetime import datetime
 import yaml
 
 from anthropic import Anthropic
-from scholarly import scholarly
+from scholarly import scholarly, ProxyGenerator
 from dotenv import load_dotenv
 
 from database import PaperDatabase
+from abstract_fetcher import AbstractFetcher
 
 
 class LiteratureReviewer:
     def __init__(self, config_path: str = "config.yaml"):
         load_dotenv()
+        
+        # Configure scholarly to use Tor via SOCKS proxy
+        try:
+            import httpx
+            # Create custom httpx client with SOCKS proxy
+            proxy = "socks5://127.0.0.1:9050"
+            transport = httpx.HTTPTransport(proxy=proxy)
+            client = httpx.Client(transport=transport, timeout=30.0)
+            
+            # Monkey-patch scholarly's session
+            from scholarly import scholarly
+            scholarly._navigator._session = client
+            print("✓ Connected to Tor SOCKS proxy (127.0.0.1:9050)")
+        except Exception as e:
+            print(f"⚠ Could not connect to Tor: {e}")
+            print("  Continuing with direct connection (may be blocked)")
         
         # Load configuration
         with open(config_path, 'r') as f:
@@ -27,12 +44,115 @@ class LiteratureReviewer:
         
         # Initialize Claude client
         api_key = os.getenv("ANTHROPIC_API_KEY")
-        if not api_key:
-            raise ValueError("ANTHROPIC_API_KEY not found in environment variables")
-        
-        self.client = Anthropic(api_key=api_key)
+        self.client = Anthropic(api_key=api_key) if api_key else None
         self.db = PaperDatabase()
         self.resume_state_path = "data/review_state.json"
+
+    def refresh_database(self, from_date: Optional[str] = None, min_abstract_chars: int = 350) -> Dict:
+        """Refresh stored papers metadata (especially abstracts) from Google Scholar.
+
+        Args:
+            from_date: Optional ISO date/time. If set, only refresh papers added on/after this date.
+            min_abstract_chars: Prefer replacing abstracts shorter than this threshold.
+
+        Returns:
+            Dict with refresh statistics.
+        """
+        all_papers = self.db.get_all_papers()
+
+        if from_date:
+            cutoff = datetime.fromisoformat(from_date)
+            targets = []
+            for p in all_papers:
+                added_raw = p.get("added_date")
+                if not added_raw:
+                    continue
+                try:
+                    added = datetime.fromisoformat(added_raw)
+                except ValueError:
+                    continue
+                if added >= cutoff:
+                    targets.append(p)
+        else:
+            targets = all_papers
+
+        if not targets:
+            return {"total": 0, "updated": 0, "improved_abstracts": 0, "interrupted": False}
+
+        total = 0
+        updated = 0
+        improved_abstracts = 0
+        interrupted = False
+        
+        fetcher = AbstractFetcher()
+
+        try:
+            for paper in targets:
+                total += 1
+                title = paper.get("title", "").strip()
+                if not title:
+                    continue
+
+                print(f"Refreshing metadata {total}/{len(targets)}: {title[:60]}...")
+
+                try:
+                    # Try fetching abstract from DOI (CrossRef API - most reliable)
+                    doi = paper.get("doi", "") or ""
+                    url = paper.get("url", "")
+                    title = paper.get("title", "")
+                    old_abstract = paper.get("abstract", "") or ""
+                    changed = False
+                    
+                    if len(old_abstract) < min_abstract_chars:
+                        print(f"  Trying APIs...")
+                        new_abstract = fetcher.fetch_abstract(doi=doi, title=title, url=url)
+                        
+                        if new_abstract and len(new_abstract) > len(old_abstract):
+                            paper["abstract"] = new_abstract
+                            improved_abstracts += 1
+                            changed = True
+                            print(f"  ✓ Improved abstract ({len(old_abstract)} → {len(new_abstract)} chars)")
+                    
+                    # Only try Scholar if still no abstract
+                    if not changed and not old_abstract:
+                        try:
+                            print(f"  Quick Scholar search...")
+                            query = scholarly.search_pubs(title)
+                            candidate = next(query, None)
+                            if candidate:
+                                # DON'T call fill() - it's too slow!
+                                bib = candidate.get("bib", {})
+                                new_abstract = bib.get("abstract", "") or ""
+
+                                if new_abstract:
+                                    paper["abstract"] = new_abstract
+                                    improved_abstracts += 1
+                                    changed = True
+                                    print(f"  ✓ Got abstract from Scholar ({len(new_abstract)} chars)")
+                        except Exception as e:
+                            print(f"  Scholar search failed: {e}")
+
+                    if changed:
+                        paper["updated_date"] = datetime.now().isoformat()
+                        updated += 1
+                        # Save incrementally to avoid losing progress if interrupted
+                        self.db.replace_all_papers(all_papers)
+
+                    time.sleep(2)
+                except Exception as e:
+                    print(f"  Could not refresh '{title[:40]}...': {e}")
+                    continue
+        except KeyboardInterrupt:
+            interrupted = True
+            self.db.replace_all_papers(all_papers)
+
+        self.db.replace_all_papers(all_papers)
+        return {
+            "total": total,
+            "updated": updated,
+            "improved_abstracts": improved_abstracts,
+            "interrupted": interrupted,
+        }
 
     def _review_signature(self) -> Dict:
         """Return a small config signature used to validate resume state."""
@@ -83,6 +203,9 @@ class LiteratureReviewer:
         
         print(f"Searching Google Scholar for: {keyword}")
         
+        # Add initial delay to avoid rate limiting
+        time.sleep(5)
+        
         try:
             # Construct search query with year filter if specified
             query = keyword
@@ -96,22 +219,56 @@ class LiteratureReviewer:
                     break
                 
                 try:
+                    # Try to enrich metadata (including abstract) from publication page
+                    enriched_result = result
+                    try:
+                        enriched_result = scholarly.fill(result)
+                    except Exception:
+                        enriched_result = result
+
+                    bib = enriched_result.get('bib', {})
+                    abstract = bib.get('abstract', '')
+
+                    # If abstract is very short, try a title-based lookup as fallback
+                    title = bib.get('title', result.get('bib', {}).get('title', 'Unknown'))
+                    if abstract and len(abstract) < 250 and title and title != 'Unknown':
+                        try:
+                            title_query = scholarly.search_pubs(title)
+                            title_match = next(title_query, None)
+                            if title_match:
+                                title_filled = scholarly.fill(title_match)
+                                fallback_abstract = title_filled.get('bib', {}).get('abstract', '')
+                                if fallback_abstract and len(fallback_abstract) > len(abstract):
+                                    abstract = fallback_abstract
+                        except Exception:
+                            pass
+
                     # Extract paper information
+                    paper_url = enriched_result.get('pub_url', enriched_result.get('eprint_url', result.get('pub_url', result.get('eprint_url', ''))))
+                    
+                    # Try to extract DOI from URL or metadata
+                    doi = None
+                    if paper_url and 'doi.org/' in paper_url:
+                        doi = paper_url.split('doi.org/')[-1].split('?')[0].split('#')[0]
+                    elif 'doi' in bib:
+                        doi = bib['doi']
+                    
                     paper = {
-                        "title": result.get('bib', {}).get('title', 'Unknown'),
-                        "authors": result.get('bib', {}).get('author', []),
-                        "year": result.get('bib', {}).get('pub_year'),
-                        "abstract": result.get('bib', {}).get('abstract', ''),
-                        "url": result.get('pub_url', result.get('eprint_url', '')),
-                        "citations": result.get('num_citations', 0),
+                        "title": title,
+                        "authors": bib.get('author', result.get('bib', {}).get('author', [])),
+                        "year": bib.get('pub_year', result.get('bib', {}).get('pub_year')),
+                        "abstract": abstract,
+                        "url": paper_url,
+                        "doi": doi,
+                        "citations": enriched_result.get('num_citations', result.get('num_citations', 0)),
                         "keyword": keyword,
                     }
                     
                     papers.append(paper)
                     print(f"  Found: {paper['title'][:60]}...")
                     
-                    # Be respectful to Google Scholar
-                    time.sleep(2)
+                    # Be respectful to Google Scholar - longer delays
+                    time.sleep(10 + (i * 2))  # Increasing delay for each result
                     
                 except Exception as e:
                     print(f"  Error processing result: {e}")
@@ -124,6 +281,14 @@ class LiteratureReviewer:
     
     def analyze_paper_with_claude(self, paper: Dict, research_context: str) -> Dict:
         """Use Claude to analyze a paper's relevance and generate insights."""
+        if not self.client:
+            return {
+                "relevance_score": 0.0,
+                "summary": "Error analyzing paper",
+                "key_findings": "",
+                "raw_analysis": "ANTHROPIC_API_KEY not found in environment variables",
+                "error": "ANTHROPIC_API_KEY not found in environment variables",
+            }
         
         paper_text = f"""
 Title: {paper['title']}
